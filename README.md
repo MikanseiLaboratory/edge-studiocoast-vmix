@@ -1,6 +1,6 @@
 # edge-studiocoast-vmix
 
-Studio Coast vMix TCP API (`8099`) for embedded Rust, aligned with [edge-net](https://github.com/sysgrok/edge-net) / Embassy style stacks.
+Studio Coast vMix API for embedded Rust, aligned with [edge-net](https://github.com/sysgrok/edge-net) / Embassy style stacks.
 
 ## Layout
 
@@ -23,4 +23,4 @@ Default TCP port: [`VMIX_TCP_PORT`](src/lib.rs) (8099).
 
 ## License
 
-Apache-2.0. See `NOTICE`.
+Apache-2.0. 

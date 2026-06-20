@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use crate::acts::{parse_activators_data, ActivatorsData};
 use crate::error::Error;
 
-/// Default maximum tally slots (matches Iryx firmware).
+/// Default maximum tally slots (vMix default).
 pub const MAX_TALLY_SIZE: usize = 1000;
 
 /// Input number type (1-based when parsed from ACTS).
@@ -70,7 +70,7 @@ impl VmixCommand {
     }
 }
 
-/// Serialize a command to CRLF-terminated bytes (Iryx / rp2040 wire format).
+/// Serialize a command to CRLF-terminated bytes (vMix TCP wire format).
 pub fn encode(cmd: &VmixCommand) -> Vec<u8> {
     match cmd {
         VmixCommand::Version => b"VERSION\r\n".to_vec(),

@@ -1,3 +1,0 @@
-vMix TCP API wire format is documented by Studio Coast (https://www.vmix.com/help29/TCPAPI.html).
-
-This crate implements an independent embedded-oriented client. It is not affiliated with Studio Coast.
