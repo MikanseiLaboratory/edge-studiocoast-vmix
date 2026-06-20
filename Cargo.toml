@@ -1,0 +1,31 @@
+[package]
+name = "edge_studiocoast_vmix"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/MikanseiLaboratory/edge-studiocoast-vmix"
+description = "Studio Coast vMix TCP protocol for embedded (edge-nal / Embassy style stacks)"
+keywords = ["vmix", "embedded", "no_std"]
+categories = ["embedded", "network-programming"]
+
+[features]
+default = []
+# Host / integration tests: Tokio-backed TCP and async timeouts.
+std = ["dep:tokio"]
+
+[dependencies]
+embedded-io-async = { version = "0.7", default-features = false }
+tokio = { version = "1.47", optional = true, features = ["macros", "net", "rt-multi-thread", "time", "io-util"] }
+
+[[example]]
+name = "std_connect"
+required-features = ["std"]
+
+[dev-dependencies]
+embedded-io-async = { version = "0.7", features = ["std"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+module_name_repetitions = "allow"
