@@ -1,5 +1,6 @@
 //! Typed vMix `FUNCTION` shortcut builders.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
@@ -55,7 +56,10 @@ pub fn function(function_name: impl Into<String>, queries: FunctionQuery) -> Vmi
 }
 
 /// Send a vMix FUNCTION command with a pre-built query string.
-pub fn function_raw(function_name: impl Into<String>, query: Option<impl Into<String>>) -> VmixCommand {
+pub fn function_raw(
+    function_name: impl Into<String>,
+    query: Option<impl Into<String>>,
+) -> VmixCommand {
     VmixCommand::function(function_name, query.map(Into::into))
 }
 
@@ -64,17 +68,11 @@ pub fn cut() -> VmixCommand {
 }
 
 pub fn fade(duration_ms: u16) -> VmixCommand {
-    function(
-        "Fade",
-        FunctionQuery::new().with("Duration", duration_ms),
-    )
+    function("Fade", FunctionQuery::new().with("Duration", duration_ms))
 }
 
 pub fn preview_input(input: u16) -> VmixCommand {
-    function(
-        "PreviewInput",
-        FunctionQuery::new().with("Input", input),
-    )
+    function("PreviewInput", FunctionQuery::new().with("Input", input))
 }
 
 pub fn cut_direct(input: u16) -> VmixCommand {
@@ -192,7 +190,10 @@ pub fn replay_stop_recording() -> VmixCommand {
 }
 
 pub fn replay_selected_event_single_camera_on(query: &str) -> VmixCommand {
-    function_raw("ReplaySelectedEventSingleCameraOn", Some(String::from(query)))
+    function_raw(
+        "ReplaySelectedEventSingleCameraOn",
+        Some(String::from(query)),
+    )
 }
 
 pub fn replay_camera(n: u8) -> VmixCommand {
@@ -251,7 +252,10 @@ pub fn replay_set_speed(query: &str) -> VmixCommand {
 }
 
 pub fn script_start(script_name: impl Into<String>) -> VmixCommand {
-    function("ScriptStart", FunctionQuery::new().with("Value", script_name.into()))
+    function(
+        "ScriptStart",
+        FunctionQuery::new().with("Value", script_name.into()),
+    )
 }
 
 /// Build `Input=<n>` query string.
@@ -293,9 +297,7 @@ mod tests {
 
     #[test]
     fn function_query_encodes_multiple_pairs() {
-        let q = FunctionQuery::new()
-            .with("Input", 3)
-            .with("Duration", 200);
+        let q = FunctionQuery::new().with("Input", 3).with("Duration", 200);
         assert_eq!(q.encode(), "Input=3 Duration=200");
     }
 

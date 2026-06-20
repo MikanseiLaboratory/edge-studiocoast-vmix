@@ -6,7 +6,9 @@ use alloc::vec::Vec;
 use crate::acts::{parse_activators_data, ActivatorsData};
 use crate::error::{Error, SessionError};
 use crate::io::{TcpReceive, TcpReceiveBounded, TcpSend};
-use crate::message::{encode, parse_line, ResponseStatus, TallyResponse, VmixCommand, VmixResponse};
+use crate::message::{
+    encode, parse_line, ResponseStatus, TallyResponse, VmixCommand, VmixResponse,
+};
 
 /// Tunables for connect and read behaviour.
 #[derive(Debug, Clone)]
@@ -83,9 +85,7 @@ impl LineBuffer {
         if line_bytes.last() == Some(&b'\r') {
             line_bytes.pop();
         }
-        core::str::from_utf8(&line_bytes)
-            .ok()
-            .map(String::from)
+        core::str::from_utf8(&line_bytes).ok().map(String::from)
     }
 
     pub fn clear(&mut self) {
@@ -149,7 +149,10 @@ impl VmixSession {
 
         let mut chunk = [0u8; 512];
         let chunk_len = self.config.read_chunk_size.min(chunk.len());
-        match transport.read_for(&mut chunk[..chunk_len], timeout_ms).await {
+        match transport
+            .read_for(&mut chunk[..chunk_len], timeout_ms)
+            .await
+        {
             Ok(Some(0)) => return Err(SessionError::Protocol(Error::Disconnected)),
             Ok(Some(n)) => {
                 self.line_buffer

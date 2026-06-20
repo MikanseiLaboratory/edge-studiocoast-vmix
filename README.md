@@ -1,5 +1,7 @@
 # edge-studiocoast-vmix
 
+[![CI](https://github.com/MikanseiLaboratory/edge-studiocoast-vmix/actions/workflows/ci.yml/badge.svg)](https://github.com/MikanseiLaboratory/edge-studiocoast-vmix/actions/workflows/ci.yml)
+
 Studio Coast vMix API for embedded Rust, aligned with [edge-net](https://github.com/sysgrok/edge-net) / Embassy style stacks.
 
 ## Layout

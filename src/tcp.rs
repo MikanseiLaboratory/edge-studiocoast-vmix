@@ -93,8 +93,12 @@ mod tests {
         let session_cfg = SessionConfig::default();
         let session = VmixSession::new(session_cfg.clone());
 
-        VmixSession::subscribe_defaults(&session, &mut tcp).await.unwrap();
-        assert!(core::str::from_utf8(&tcp.outbound).unwrap().contains("SUBSCRIBE TALLY"));
+        VmixSession::subscribe_defaults(&session, &mut tcp)
+            .await
+            .unwrap();
+        assert!(core::str::from_utf8(&tcp.outbound)
+            .unwrap()
+            .contains("SUBSCRIBE TALLY"));
 
         tcp.push_str("TALLY OK 010\r\n");
         let mut live = VmixSession::new(session_cfg);
