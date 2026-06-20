@@ -48,9 +48,7 @@ impl VmixCommand {
     }
 
     pub fn xmltext(path: impl Into<String>) -> Self {
-        Self::XmlText {
-            path: path.into(),
-        }
+        Self::XmlText { path: path.into() }
     }
 
     pub fn subscribe(topic: impl Into<String>) -> Self {
