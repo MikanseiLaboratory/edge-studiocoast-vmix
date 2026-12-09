@@ -1,5 +1,26 @@
 use core::fmt;
 
+/// Which XML document a length-prefixed body belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyKind {
+    /// `XML` — the main vMix state document.
+    Xml,
+    /// `REPLAYXML` — the Replay API document (vMix 30+).
+    Replay,
+    /// `REPLAYEVENTSXML` — the Replay events document (vMix 30+).
+    ReplayEvents,
+}
+
+impl BodyKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Xml => "XML",
+            Self::Replay => "Replay XML",
+            Self::ReplayEvents => "Replay events XML",
+        }
+    }
+}
+
 /// Errors from message parsing or the session state machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -7,8 +28,8 @@ pub enum Error {
     TooShort,
     /// Unknown or unsupported command keyword.
     UnknownCommand,
-    /// XML response requires multi-line read (handled by session layer).
-    XmlMultiLine { length: u64 },
+    /// Response carries a length-prefixed body (read through the session layer).
+    MultiLineBody { kind: BodyKind, length: u64 },
     /// Line exceeded configured maximum length.
     LineTooLong,
     /// Invalid UTF-8 in received bytes.
@@ -28,7 +49,9 @@ impl fmt::Display for Error {
         match self {
             Self::TooShort => write!(f, "buffer too short for vMix line"),
             Self::UnknownCommand => write!(f, "unknown vMix command"),
-            Self::XmlMultiLine { length } => write!(f, "XML body length {length}"),
+            Self::MultiLineBody { kind, length } => {
+                write!(f, "{} body length {length}", kind.as_str())
+            }
             Self::LineTooLong => write!(f, "vMix line exceeds maximum length"),
             Self::InvalidUtf8 => write!(f, "invalid UTF-8 in vMix data"),
             Self::Timeout => write!(f, "timeout waiting for vMix"),

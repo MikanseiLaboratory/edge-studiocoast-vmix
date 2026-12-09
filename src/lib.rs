@@ -17,7 +17,7 @@ pub mod tcp;
 
 pub use acts::{parse_activators_data, ActivatorsData};
 pub use commands::{function, function_raw, FunctionQuery};
-pub use error::{Error, SessionError};
+pub use error::{BodyKind, Error, SessionError};
 pub use io::{TcpReceive, TcpReceiveBounded, TcpSend};
 pub use message::{
     encode, parse_acts_line, parse_line, ActsEvent, InputNumber, ResponseStatus, TallyResponse,

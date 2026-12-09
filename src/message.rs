@@ -1,10 +1,10 @@
 //! vMix TCP wire messages: command encode and response line parse.
 
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::acts::{parse_activators_data, ActivatorsData};
-use crate::error::Error;
+use crate::error::{BodyKind, Error};
 
 /// Default maximum tally slots (vMix default).
 pub const MAX_TALLY_SIZE: usize = 1000;
@@ -13,6 +13,9 @@ pub const MAX_TALLY_SIZE: usize = 1000;
 pub type InputNumber = u16;
 
 /// Outbound vMix TCP command.
+///
+/// The `Replay*` variants wrap the vMix 30 Replay API:
+/// `REPLAYXML`, `REPLAYXMLTEXT`, `REPLAYEVENTSXML` and `REPLAYEVENTSXMLTEXT`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VmixCommand {
     Version,
@@ -20,6 +23,10 @@ pub enum VmixCommand {
     Acts { event: String },
     Xml,
     XmlText { path: String },
+    ReplayXml,
+    ReplayXmlText { path: String },
+    ReplayEventsXml,
+    ReplayEventsXmlText { path: String },
     Subscribe { topic: String },
     Unsubscribe { topic: String },
     Quit,
@@ -49,6 +56,22 @@ impl VmixCommand {
 
     pub fn xmltext(path: impl Into<String>) -> Self {
         Self::XmlText { path: path.into() }
+    }
+
+    pub fn replay_xml() -> Self {
+        Self::ReplayXml
+    }
+
+    pub fn replay_xml_text(path: impl Into<String>) -> Self {
+        Self::ReplayXmlText { path: path.into() }
+    }
+
+    pub fn replay_events_xml() -> Self {
+        Self::ReplayEventsXml
+    }
+
+    pub fn replay_events_xml_text(path: impl Into<String>) -> Self {
+        Self::ReplayEventsXmlText { path: path.into() }
     }
 
     pub fn subscribe(topic: impl Into<String>) -> Self {
@@ -91,6 +114,20 @@ pub fn encode(cmd: &VmixCommand) -> Vec<u8> {
         VmixCommand::Xml => b"XML\r\n".to_vec(),
         VmixCommand::XmlText { path } => {
             let mut out = Vec::from(b"XMLTEXT ");
+            out.extend_from_slice(path.as_bytes());
+            out.extend_from_slice(b"\r\n");
+            out
+        }
+        VmixCommand::ReplayXml => b"REPLAYXML\r\n".to_vec(),
+        VmixCommand::ReplayXmlText { path } => {
+            let mut out = Vec::from(b"REPLAYXMLTEXT ");
+            out.extend_from_slice(path.as_bytes());
+            out.extend_from_slice(b"\r\n");
+            out
+        }
+        VmixCommand::ReplayEventsXml => b"REPLAYEVENTSXML\r\n".to_vec(),
+        VmixCommand::ReplayEventsXmlText { path } => {
+            let mut out = Vec::from(b"REPLAYEVENTSXMLTEXT ");
             out.extend_from_slice(path.as_bytes());
             out.extend_from_slice(b"\r\n");
             out
@@ -153,6 +190,10 @@ pub enum VmixResponse {
     Function(ResponseStatus<Option<String>>),
     Xml(ResponseStatus<String>),
     XmlText(ResponseStatus<String>),
+    ReplayXml(ResponseStatus<String>),
+    ReplayXmlText(ResponseStatus<String>),
+    ReplayEventsXml(ResponseStatus<String>),
+    ReplayEventsXmlText(ResponseStatus<String>),
     Subscribe(ResponseStatus<String>),
     Unsubscribe(ResponseStatus<String>),
 }
@@ -160,13 +201,16 @@ pub enum VmixResponse {
 /// Parse one CRLF-terminated line (without trailing `\r\n`).
 pub fn parse_line(line: &str) -> Result<VmixResponse, Error> {
     let line = line.trim_end_matches('\r').trim_end_matches('\n');
-    if line.starts_with("XMLTEXT ER") {
-        let msg = line.strip_prefix("XMLTEXT ER").unwrap_or("").trim();
-        return Ok(VmixResponse::XmlText(ResponseStatus::ErDetail(msg.into())));
+
+    // `*TEXT` values keep everything after the status, spaces included.
+    if let Some(result) = parse_text_value(line, "XMLTEXT", BodyKind::Xml) {
+        return result.map(VmixResponse::XmlText);
     }
-    if line.starts_with("XMLTEXT OK") {
-        let msg = line.strip_prefix("XMLTEXT OK").unwrap_or("").trim();
-        return Ok(VmixResponse::XmlText(ResponseStatus::Ok(msg.into())));
+    if let Some(result) = parse_text_value(line, "REPLAYXMLTEXT", BodyKind::Replay) {
+        return result.map(VmixResponse::ReplayXmlText);
+    }
+    if let Some(result) = parse_text_value(line, "REPLAYEVENTSXMLTEXT", BodyKind::ReplayEvents) {
+        return result.map(VmixResponse::ReplayEventsXmlText);
     }
 
     let mut iter = line.split_whitespace();
@@ -229,7 +273,13 @@ pub fn parse_line(line: &str) -> Result<VmixResponse, Error> {
                 };
                 return Ok(VmixResponse::Function(ResponseStatus::ErDetail(detail)));
             }
-            let body = iter.next().map(String::from);
+            // vMix 30 answers `FUNCTION OK Function completed successfully.`
+            let body: Vec<&str> = iter.collect();
+            let body = if body.is_empty() {
+                None
+            } else {
+                Some(body.join(" "))
+            };
             Ok(VmixResponse::Function(ResponseStatus::Ok(body)))
         }
         Some("XML") => {
@@ -239,11 +289,36 @@ pub fn parse_line(line: &str) -> Result<VmixResponse, Error> {
             }
             if let Some(len_str) = status {
                 if let Ok(len) = len_str.parse::<u64>() {
-                    return Err(Error::XmlMultiLine { length: len });
+                    return Err(Error::MultiLineBody {
+                        kind: BodyKind::Xml,
+                        length: len,
+                    });
                 }
             }
             Err(Error::TooShort)
         }
+        Some("REPLAYXML") => match iter.next() {
+            Some("ER") => Ok(VmixResponse::ReplayXml(ResponseStatus::Er)),
+            Some(len_str) => match len_str.parse::<u64>() {
+                Ok(length) => Err(Error::MultiLineBody {
+                    kind: BodyKind::Replay,
+                    length,
+                }),
+                Err(_) => Err(Error::TooShort),
+            },
+            None => Err(Error::TooShort),
+        },
+        Some("REPLAYEVENTSXML") => match iter.next() {
+            Some("ER") => Ok(VmixResponse::ReplayEventsXml(ResponseStatus::Er)),
+            Some(len_str) => match len_str.parse::<u64>() {
+                Ok(length) => Err(Error::MultiLineBody {
+                    kind: BodyKind::ReplayEvents,
+                    length,
+                }),
+                Err(_) => Err(Error::TooShort),
+            },
+            None => Err(Error::TooShort),
+        },
         Some("SUBSCRIBE") => {
             let status = iter.next().ok_or(Error::TooShort)?;
             if status == "ER" {
@@ -263,6 +338,29 @@ pub fn parse_line(line: &str) -> Result<VmixResponse, Error> {
         Some("QUIT") => Err(Error::UnknownCommand),
         _ => Err(Error::UnknownCommand),
     }
+}
+
+/// Parse `<COMMAND> OK|ER [value]` or a length-prefixed multiline value.
+///
+/// The value may contain spaces (titles, tags, event names), so it is kept as
+/// one string instead of being split into tokens.
+fn parse_text_value(
+    line: &str,
+    command: &str,
+    kind: BodyKind,
+) -> Option<Result<ResponseStatus<String>, Error>> {
+    let rest = line.strip_prefix(command)?;
+    let rest = rest.strip_prefix(' ').unwrap_or(rest);
+    if let Some(value) = rest.strip_prefix("OK") {
+        return Some(Ok(ResponseStatus::Ok(value.trim_start().to_string())));
+    }
+    if let Some(value) = rest.strip_prefix("ER") {
+        return Some(Ok(ResponseStatus::ErDetail(value.trim().to_string())));
+    }
+    if let Ok(length) = rest.trim().parse::<u64>() {
+        return Some(Err(Error::MultiLineBody { kind, length }));
+    }
+    Some(Ok(ResponseStatus::Unknown))
 }
 
 /// Parse ACTS line into typed [`ActivatorsData`].
@@ -364,6 +462,76 @@ mod tests {
     #[test]
     fn parse_xml_multiline() {
         let err = parse_line("XML 37").unwrap_err();
-        assert_eq!(err, Error::XmlMultiLine { length: 37 });
+        assert_eq!(
+            err,
+            Error::MultiLineBody {
+                kind: BodyKind::Xml,
+                length: 37
+            }
+        );
+    }
+
+    #[test]
+    fn encode_replay_commands() {
+        assert_eq!(encode(&VmixCommand::replay_xml()), b"REPLAYXML\r\n");
+        assert_eq!(
+            encode(&VmixCommand::replay_events_xml()),
+            b"REPLAYEVENTSXML\r\n"
+        );
+        assert_eq!(
+            encode(&VmixCommand::replay_xml_text("replay/@channelMode")),
+            b"REPLAYXMLTEXT replay/@channelMode\r\n"
+        );
+        assert_eq!(
+            encode(&VmixCommand::replay_events_xml_text("events/list[1]/@name")),
+            b"REPLAYEVENTSXMLTEXT events/list[1]/@name\r\n"
+        );
+    }
+
+    #[test]
+    fn parse_replay_multiline_headers() {
+        assert_eq!(
+            parse_line("REPLAYXML 492").unwrap_err(),
+            Error::MultiLineBody {
+                kind: BodyKind::Replay,
+                length: 492
+            }
+        );
+        assert_eq!(
+            parse_line("REPLAYEVENTSXML 570").unwrap_err(),
+            Error::MultiLineBody {
+                kind: BodyKind::ReplayEvents,
+                length: 570
+            }
+        );
+    }
+
+    #[test]
+    fn parse_replay_text_values_keep_spaces() {
+        match parse_line("REPLAYXMLTEXT OK AB").unwrap() {
+            VmixResponse::ReplayXmlText(ResponseStatus::Ok(v)) => assert_eq!(v, "AB"),
+            other => panic!("{other:?}"),
+        }
+        match parse_line("REPLAYEVENTSXMLTEXT OK List 1").unwrap() {
+            VmixResponse::ReplayEventsXmlText(ResponseStatus::Ok(v)) => assert_eq!(v, "List 1"),
+            other => panic!("{other:?}"),
+        }
+        match parse_line("REPLAYXMLTEXT ER Unknown Error").unwrap() {
+            VmixResponse::ReplayXmlText(ResponseStatus::ErDetail(d)) => {
+                assert_eq!(d, "Unknown Error")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_function_ok_keeps_the_full_message() {
+        // vMix 30 answers `FUNCTION OK Function completed successfully.`
+        match parse_line("FUNCTION OK Function completed successfully.").unwrap() {
+            VmixResponse::Function(ResponseStatus::Ok(Some(body))) => {
+                assert_eq!(body, "Function completed successfully.")
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }
