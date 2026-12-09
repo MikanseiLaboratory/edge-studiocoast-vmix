@@ -4,7 +4,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::acts::{parse_activators_data, ActivatorsData};
-use crate::error::{Error, SessionError};
+use crate::error::{BodyKind, Error, SessionError};
 use crate::io::{TcpReceive, TcpReceiveBounded, TcpSend};
 use crate::message::{
     encode, parse_line, ResponseStatus, TallyResponse, VmixCommand, VmixResponse,
@@ -40,6 +40,14 @@ pub enum VmixEvent {
     XmlTextOk(String),
     XmlTextError(String),
     Xml(String),
+    /// Replay API document (vMix 30+).
+    ReplayXml(String),
+    ReplayXmlTextOk(String),
+    ReplayXmlTextError(String),
+    /// Replay events document (vMix 30+).
+    ReplayEventsXml(String),
+    ReplayEventsXmlTextOk(String),
+    ReplayEventsXmlTextError(String),
     Subscribe(String),
     Unsubscribe(String),
 }
@@ -91,13 +99,30 @@ impl LineBuffer {
     pub fn clear(&mut self) {
         self.buf.clear();
     }
+
+    /// Number of bytes buffered but not yet consumed.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.buf.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
+    /// Take up to `n` buffered bytes (used for length-prefixed bodies).
+    pub fn take_bytes(&mut self, n: usize) -> Vec<u8> {
+        let take = n.min(self.buf.len());
+        self.buf.drain(..take).collect()
+    }
 }
 
 /// Live vMix TCP session (transport injected).
 pub struct VmixSession {
     pub config: SessionConfig,
     line_buffer: LineBuffer,
-    xml_body_remaining: Option<usize>,
+    pending_body: Option<(BodyKind, usize)>,
 }
 
 impl VmixSession {
@@ -107,7 +132,7 @@ impl VmixSession {
         Self {
             config,
             line_buffer: LineBuffer::new(max),
-            xml_body_remaining: None,
+            pending_body: None,
         }
     }
 
@@ -146,6 +171,10 @@ impl VmixSession {
         if let Some(event) = self.pop_event().map_err(SessionError::Protocol)? {
             return Ok(PollResult::Event(event));
         }
+        if self.pending_body.is_some() {
+            // A body is waiting: the caller must fetch it with `read_xml_body`.
+            return Ok(PollResult::Timeout);
+        }
 
         let mut chunk = [0u8; 512];
         let chunk_len = self.config.read_chunk_size.min(chunk.len());
@@ -174,6 +203,10 @@ impl VmixSession {
         while let Some(line) = self.line_buffer.pop_line() {
             if let Some(ev) = self.line_to_event(&line)? {
                 return Ok(Some(ev));
+            }
+            if self.pending_body.is_some() {
+                // Whatever is left in the buffer belongs to the announced body.
+                return Ok(None);
             }
         }
         Ok(None)
@@ -205,14 +238,32 @@ impl VmixSession {
             Ok(VmixResponse::XmlText(ResponseStatus::Er)) => {
                 return Ok(Some(VmixEvent::XmlTextError(String::new())));
             }
+            Ok(VmixResponse::ReplayXmlText(ResponseStatus::Ok(v))) => {
+                return Ok(Some(VmixEvent::ReplayXmlTextOk(v)));
+            }
+            Ok(VmixResponse::ReplayXmlText(ResponseStatus::ErDetail(d))) => {
+                return Ok(Some(VmixEvent::ReplayXmlTextError(d)));
+            }
+            Ok(VmixResponse::ReplayXmlText(ResponseStatus::Er)) => {
+                return Ok(Some(VmixEvent::ReplayXmlTextError(String::new())));
+            }
+            Ok(VmixResponse::ReplayEventsXmlText(ResponseStatus::Ok(v))) => {
+                return Ok(Some(VmixEvent::ReplayEventsXmlTextOk(v)));
+            }
+            Ok(VmixResponse::ReplayEventsXmlText(ResponseStatus::ErDetail(d))) => {
+                return Ok(Some(VmixEvent::ReplayEventsXmlTextError(d)));
+            }
+            Ok(VmixResponse::ReplayEventsXmlText(ResponseStatus::Er)) => {
+                return Ok(Some(VmixEvent::ReplayEventsXmlTextError(String::new())));
+            }
             Ok(VmixResponse::Subscribe(ResponseStatus::Ok(v))) => {
                 return Ok(Some(VmixEvent::Subscribe(v)));
             }
             Ok(VmixResponse::Unsubscribe(ResponseStatus::Ok(v))) => {
                 return Ok(Some(VmixEvent::Unsubscribe(v)));
             }
-            Err(Error::XmlMultiLine { length }) => {
-                self.xml_body_remaining = Some(length as usize);
+            Err(Error::MultiLineBody { kind, length }) => {
+                self.pending_body = Some((kind, length as usize));
                 return Ok(None);
             }
             Ok(_) => {}
@@ -222,40 +273,56 @@ impl VmixSession {
         Ok(None)
     }
 
-    /// Call after `poll` when [`xml_body_remaining`](Self::xml_body_remaining) is set.
+    /// Length of the body announced by the last length-prefixed response.
+    #[must_use]
+    pub fn pending_body_len(&self) -> Option<usize> {
+        self.pending_body.map(|(_, length)| length)
+    }
+
+    /// Call after `poll` when [`pending_body_len`](Self::pending_body_len) is set.
+    ///
+    /// Reads `XML`, `REPLAYXML` or `REPLAYEVENTSXML` depending on the header
+    /// that announced the body.
     pub async fn read_xml_body<T: TcpReceive>(
         &mut self,
         transport: &mut T,
         buf: &mut [u8],
     ) -> Result<VmixEvent, SessionError<T::Error>> {
-        let need = self
-            .xml_body_remaining
+        let (kind, need) = self
+            .pending_body
             .ok_or(SessionError::Protocol(Error::UnexpectedState))?;
         if buf.len() < need {
             return Err(SessionError::Protocol(Error::TooShort));
         }
-        let mut read = 0;
-        while read < need {
+        // The header and the body often arrive in the same read, so drain what
+        // the line buffer already holds before touching the transport.
+        let mut body = self.line_buffer.take_bytes(need);
+        while body.len() < need {
+            let remaining = need - body.len();
             let n = transport
-                .read(&mut buf[read..need])
+                .read(&mut buf[..remaining])
                 .await
                 .map_err(SessionError::Backend)?;
             if n == 0 {
                 return Err(SessionError::Protocol(Error::Disconnected));
             }
-            read += n;
+            body.extend_from_slice(&buf[..n]);
         }
-        self.xml_body_remaining = None;
-        let xml = core::str::from_utf8(&buf[..need])
+        self.pending_body = None;
+        let xml = core::str::from_utf8(&body[..need])
             .map_err(|_| SessionError::Protocol(Error::InvalidUtf8))?
             .trim_end()
             .to_string();
-        Ok(VmixEvent::Xml(xml))
+        Ok(match kind {
+            BodyKind::Xml => VmixEvent::Xml(xml),
+            BodyKind::Replay => VmixEvent::ReplayXml(xml),
+            BodyKind::ReplayEvents => VmixEvent::ReplayEventsXml(xml),
+        })
     }
 
     pub fn reset(&mut self) {
         self.line_buffer.clear();
-        self.xml_body_remaining = None;
+        self.pending_body = None;
     }
 }
 
@@ -272,9 +339,29 @@ pub fn response_to_event(resp: VmixResponse) -> Option<VmixEvent> {
         VmixResponse::XmlText(ResponseStatus::Ok(v)) => Some(VmixEvent::XmlTextOk(v)),
         VmixResponse::XmlText(ResponseStatus::ErDetail(d)) => Some(VmixEvent::XmlTextError(d)),
         VmixResponse::XmlText(ResponseStatus::Er) => Some(VmixEvent::XmlTextError(String::new())),
+        VmixResponse::ReplayXmlText(ResponseStatus::Ok(v)) => Some(VmixEvent::ReplayXmlTextOk(v)),
+        VmixResponse::ReplayXmlText(ResponseStatus::ErDetail(d)) => {
+            Some(VmixEvent::ReplayXmlTextError(d))
+        }
+        VmixResponse::ReplayXmlText(ResponseStatus::Er) => {
+            Some(VmixEvent::ReplayXmlTextError(String::new()))
+        }
+        VmixResponse::ReplayEventsXmlText(ResponseStatus::Ok(v)) => {
+            Some(VmixEvent::ReplayEventsXmlTextOk(v))
+        }
+        VmixResponse::ReplayEventsXmlText(ResponseStatus::ErDetail(d)) => {
+            Some(VmixEvent::ReplayEventsXmlTextError(d))
+        }
+        VmixResponse::ReplayEventsXmlText(ResponseStatus::Er) => {
+            Some(VmixEvent::ReplayEventsXmlTextError(String::new()))
+        }
         VmixResponse::Subscribe(ResponseStatus::Ok(v)) => Some(VmixEvent::Subscribe(v)),
         VmixResponse::Unsubscribe(ResponseStatus::Ok(v)) => Some(VmixEvent::Unsubscribe(v)),
         VmixResponse::Xml(ResponseStatus::Ok(body)) => Some(VmixEvent::Xml(body)),
+        VmixResponse::ReplayXml(ResponseStatus::Ok(body)) => Some(VmixEvent::ReplayXml(body)),
+        VmixResponse::ReplayEventsXml(ResponseStatus::Ok(body)) => {
+            Some(VmixEvent::ReplayEventsXml(body))
+        }
         _ => None,
     }
 }
@@ -303,6 +390,53 @@ mod tests {
             .unwrap();
         match session.pop_event().unwrap().unwrap() {
             VmixEvent::Acts(ActivatorsData::Input(2, true)) => {}
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_replay_body_that_shares_the_header_packet() {
+        use crate::tcp::MockTcp;
+
+        let mut tcp = MockTcp::default();
+        let mut session = VmixSession::new(SessionConfig::default());
+        // 17 bytes of XML plus the CRLF terminator.
+        tcp.push_str("REPLAYXML 19\r\n<replay></replay>\r\n");
+
+        assert_eq!(
+            session.poll(&mut tcp, 10).await.unwrap(),
+            PollResult::Timeout
+        );
+        assert_eq!(session.pending_body_len(), Some(19));
+
+        let mut buf = [0u8; 64];
+        match session.read_xml_body(&mut tcp, &mut buf).await.unwrap() {
+            VmixEvent::ReplayXml(xml) => assert_eq!(xml, "<replay></replay>"),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(session.pending_body_len(), None);
+    }
+
+    #[tokio::test]
+    async fn reads_replay_events_body_from_the_transport() {
+        use crate::tcp::MockTcp;
+
+        let mut tcp = MockTcp::default();
+        let mut session = VmixSession::new(SessionConfig::default());
+        let body = "<events><list number=\"1\" name=\"\" /></events>";
+        let header = alloc::format!("REPLAYEVENTSXML {}\r\n", body.len() + 2);
+        session.line_buffer.push_chunk(header.as_bytes()).unwrap();
+        tcp.push_str(body);
+        tcp.push_str("\r\n");
+
+        assert_eq!(
+            session.poll(&mut tcp, 10).await.unwrap(),
+            PollResult::Timeout
+        );
+
+        let mut buf = [0u8; 128];
+        match session.read_xml_body(&mut tcp, &mut buf).await.unwrap() {
+            VmixEvent::ReplayEventsXml(xml) => assert_eq!(xml, body),
             other => panic!("unexpected {other:?}"),
         }
     }
