@@ -4,6 +4,15 @@ use alloc::string::String;
 
 use crate::message::{ActsEvent, InputNumber};
 
+/// Which switcher bus an ACTS activator event describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixBus {
+    /// Main program bus (`Input`, `InputMixN`).
+    Program,
+    /// Preview bus (`InputPreview`, `InputPreviewMixN`).
+    Preview,
+}
+
 /// Parsed ACTS activator payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActivatorsData {
@@ -209,6 +218,50 @@ impl ActivatorsData {
             Self::Unknown { value, .. } => parse_bool_value(value),
         }
     }
+
+    /// Program/Preview event as `(bus, mix index, input, active)`.
+    ///
+    /// The mix index is zero-based: `0` is Main, `1..=15` are Mix 2..=16.
+    /// Returns `None` for every variant that is not a Program or Preview
+    /// event (`InputPlaying`, the Replay events and `Unknown`).
+    pub fn mix_bus_event(&self) -> Option<(MixBus, u8, InputNumber, bool)> {
+        let (bus, mix, input, active) = match self {
+            Self::Input(n, v) => (MixBus::Program, 0, n, v),
+            Self::InputMix2(n, v) => (MixBus::Program, 1, n, v),
+            Self::InputMix3(n, v) => (MixBus::Program, 2, n, v),
+            Self::InputMix4(n, v) => (MixBus::Program, 3, n, v),
+            Self::InputMix5(n, v) => (MixBus::Program, 4, n, v),
+            Self::InputMix6(n, v) => (MixBus::Program, 5, n, v),
+            Self::InputMix7(n, v) => (MixBus::Program, 6, n, v),
+            Self::InputMix8(n, v) => (MixBus::Program, 7, n, v),
+            Self::InputMix9(n, v) => (MixBus::Program, 8, n, v),
+            Self::InputMix10(n, v) => (MixBus::Program, 9, n, v),
+            Self::InputMix11(n, v) => (MixBus::Program, 10, n, v),
+            Self::InputMix12(n, v) => (MixBus::Program, 11, n, v),
+            Self::InputMix13(n, v) => (MixBus::Program, 12, n, v),
+            Self::InputMix14(n, v) => (MixBus::Program, 13, n, v),
+            Self::InputMix15(n, v) => (MixBus::Program, 14, n, v),
+            Self::InputMix16(n, v) => (MixBus::Program, 15, n, v),
+            Self::InputPreview(n, v) => (MixBus::Preview, 0, n, v),
+            Self::InputPreviewMix2(n, v) => (MixBus::Preview, 1, n, v),
+            Self::InputPreviewMix3(n, v) => (MixBus::Preview, 2, n, v),
+            Self::InputPreviewMix4(n, v) => (MixBus::Preview, 3, n, v),
+            Self::InputPreviewMix5(n, v) => (MixBus::Preview, 4, n, v),
+            Self::InputPreviewMix6(n, v) => (MixBus::Preview, 5, n, v),
+            Self::InputPreviewMix7(n, v) => (MixBus::Preview, 6, n, v),
+            Self::InputPreviewMix8(n, v) => (MixBus::Preview, 7, n, v),
+            Self::InputPreviewMix9(n, v) => (MixBus::Preview, 8, n, v),
+            Self::InputPreviewMix10(n, v) => (MixBus::Preview, 9, n, v),
+            Self::InputPreviewMix11(n, v) => (MixBus::Preview, 10, n, v),
+            Self::InputPreviewMix12(n, v) => (MixBus::Preview, 11, n, v),
+            Self::InputPreviewMix13(n, v) => (MixBus::Preview, 12, n, v),
+            Self::InputPreviewMix14(n, v) => (MixBus::Preview, 13, n, v),
+            Self::InputPreviewMix15(n, v) => (MixBus::Preview, 14, n, v),
+            Self::InputPreviewMix16(n, v) => (MixBus::Preview, 15, n, v),
+            _ => return None,
+        };
+        Some((bus, mix, *input, *active))
+    }
 }
 
 fn parse_input_number(s: &str) -> InputNumber {
@@ -320,5 +373,94 @@ mod tests {
             parse_activators_data(&acts),
             ActivatorsData::ReplayCamera3(true)
         );
+    }
+
+    #[test]
+    fn mix_bus_event_covers_all_program_and_preview_variants() {
+        use MixBus::{Preview, Program};
+
+        let cases: [(ActivatorsData, MixBus, u8); 32] = [
+            (ActivatorsData::Input(7, true), Program, 0),
+            (ActivatorsData::InputMix2(8, false), Program, 1),
+            (ActivatorsData::InputMix3(9, true), Program, 2),
+            (ActivatorsData::InputMix4(10, false), Program, 3),
+            (ActivatorsData::InputMix5(11, true), Program, 4),
+            (ActivatorsData::InputMix6(12, false), Program, 5),
+            (ActivatorsData::InputMix7(13, true), Program, 6),
+            (ActivatorsData::InputMix8(14, false), Program, 7),
+            (ActivatorsData::InputMix9(15, true), Program, 8),
+            (ActivatorsData::InputMix10(16, false), Program, 9),
+            (ActivatorsData::InputMix11(17, true), Program, 10),
+            (ActivatorsData::InputMix12(18, false), Program, 11),
+            (ActivatorsData::InputMix13(19, true), Program, 12),
+            (ActivatorsData::InputMix14(20, false), Program, 13),
+            (ActivatorsData::InputMix15(21, true), Program, 14),
+            (ActivatorsData::InputMix16(22, false), Program, 15),
+            (ActivatorsData::InputPreview(23, true), Preview, 0),
+            (ActivatorsData::InputPreviewMix2(24, false), Preview, 1),
+            (ActivatorsData::InputPreviewMix3(25, true), Preview, 2),
+            (ActivatorsData::InputPreviewMix4(26, false), Preview, 3),
+            (ActivatorsData::InputPreviewMix5(27, true), Preview, 4),
+            (ActivatorsData::InputPreviewMix6(28, false), Preview, 5),
+            (ActivatorsData::InputPreviewMix7(29, true), Preview, 6),
+            (ActivatorsData::InputPreviewMix8(30, false), Preview, 7),
+            (ActivatorsData::InputPreviewMix9(31, true), Preview, 8),
+            (ActivatorsData::InputPreviewMix10(32, false), Preview, 9),
+            (ActivatorsData::InputPreviewMix11(33, true), Preview, 10),
+            (ActivatorsData::InputPreviewMix12(34, false), Preview, 11),
+            (ActivatorsData::InputPreviewMix13(35, true), Preview, 12),
+            (ActivatorsData::InputPreviewMix14(36, false), Preview, 13),
+            (ActivatorsData::InputPreviewMix15(37, true), Preview, 14),
+            (ActivatorsData::InputPreviewMix16(38, false), Preview, 15),
+        ];
+
+        for (event, bus, mix) in cases {
+            let input = event.input_number().expect("input number");
+            let active = event.bool_value().expect("bool value");
+            assert_eq!(
+                event.mix_bus_event(),
+                Some((bus, mix, input, active)),
+                "{event:?}"
+            );
+        }
+
+        // Pin the whole tuple for the first and last variants.
+        assert_eq!(
+            ActivatorsData::Input(7, true).mix_bus_event(),
+            Some((Program, 0, 7, true))
+        );
+        assert_eq!(
+            ActivatorsData::InputPreviewMix16(3010, false).mix_bus_event(),
+            Some((Preview, 15, 3010, false))
+        );
+    }
+
+    #[test]
+    fn mix_bus_event_ignores_non_bus_variants() {
+        let others = [
+            ActivatorsData::InputPlaying(1, true),
+            ActivatorsData::ReplayPlaying(true),
+            ActivatorsData::ReplayRecording(false),
+            ActivatorsData::ReplayCamera1(true),
+            ActivatorsData::ReplayCamera2(false),
+            ActivatorsData::ReplayCamera3(true),
+            ActivatorsData::ReplayCamera4(false),
+            ActivatorsData::ReplayCamera5(true),
+            ActivatorsData::ReplayCamera6(false),
+            ActivatorsData::ReplayCamera7(true),
+            ActivatorsData::ReplayCamera8(false),
+            ActivatorsData::ReplayChannelA(true),
+            ActivatorsData::ReplayChannelB(false),
+            ActivatorsData::ReplayChannelC(true),
+            ActivatorsData::ReplayChannelD(false),
+            ActivatorsData::Unknown {
+                event: "InputTally".into(),
+                input: "1".into(),
+                value: "1".into(),
+            },
+        ];
+        for event in others {
+            assert_eq!(event.mix_bus_event(), None, "{event:?}");
+        }
     }
 }
