@@ -15,7 +15,7 @@ pub mod session;
 #[cfg(feature = "std")]
 pub mod tcp;
 
-pub use acts::{parse_activators_data, ActivatorsData};
+pub use acts::{parse_activators_data, ActivatorsData, MixBus};
 pub use commands::{function, function_raw, FunctionQuery};
 pub use error::{BodyKind, Error, SessionError};
 pub use io::{TcpReceive, TcpReceiveBounded, TcpSend};

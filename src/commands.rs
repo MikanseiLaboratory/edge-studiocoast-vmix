@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
+use crate::acts::MixBus;
 use crate::message::VmixCommand;
 
 /// Key-value query parameters for a vMix FUNCTION command (`Key=Value` pairs).
@@ -97,6 +98,25 @@ pub fn acts_input() -> VmixCommand {
 
 pub fn acts_input_preview() -> VmixCommand {
     VmixCommand::acts("InputPreview")
+}
+
+/// ACTS subscription for one Program/Preview bus of a Mix.
+///
+/// `mix_index_0_based` is `0` for Main and `1..=15` for Mix 2..=16. Values
+/// outside that range (`>= 16`) return `None`, since vMix has no such mix.
+/// The event names match the ones [`ActivatorsData::mix_bus_event`](crate::acts::ActivatorsData::mix_bus_event)
+/// decodes.
+pub fn acts_mix_bus(bus: MixBus, mix_index_0_based: u8) -> Option<VmixCommand> {
+    if mix_index_0_based >= 16 {
+        return None;
+    }
+    let event = match bus {
+        MixBus::Program if mix_index_0_based == 0 => String::from("Input"),
+        MixBus::Preview if mix_index_0_based == 0 => String::from("InputPreview"),
+        MixBus::Program => format!("InputMix{}", u16::from(mix_index_0_based) + 1),
+        MixBus::Preview => format!("InputPreviewMix{}", u16::from(mix_index_0_based) + 1),
+    };
+    Some(VmixCommand::acts(event))
 }
 
 pub fn xmltext_path(path: &str) -> VmixCommand {
@@ -316,6 +336,52 @@ mod tests {
         assert_eq!(
             encode(&script_start("MyScript")),
             b"FUNCTION ScriptStart Value=MyScript\r\n"
+        );
+    }
+
+    #[test]
+    fn acts_mix_bus_encodes_all_16_mixes_for_both_buses() {
+        use crate::acts::MixBus;
+
+        for mix in 0..16u8 {
+            let suffix = if mix == 0 {
+                String::new()
+            } else {
+                format!("Mix{}", u16::from(mix) + 1)
+            };
+            let program = acts_mix_bus(MixBus::Program, mix).expect("program");
+            assert_eq!(
+                encode(&program),
+                format!("ACTS Input{suffix}\r\n").into_bytes(),
+                "program mix index {mix}"
+            );
+            let preview = acts_mix_bus(MixBus::Preview, mix).expect("preview");
+            assert_eq!(
+                encode(&preview),
+                format!("ACTS InputPreview{suffix}\r\n").into_bytes(),
+                "preview mix index {mix}"
+            );
+        }
+
+        assert_eq!(acts_mix_bus(MixBus::Program, 16), None);
+        assert_eq!(acts_mix_bus(MixBus::Preview, 16), None);
+        assert_eq!(acts_mix_bus(MixBus::Program, 255), None);
+        assert_eq!(acts_mix_bus(MixBus::Preview, 255), None);
+    }
+
+    #[test]
+    fn acts_mix_bus_matches_existing_main_helpers() {
+        use crate::acts::MixBus;
+
+        assert_eq!(acts_mix_bus(MixBus::Program, 0), Some(acts_input()));
+        assert_eq!(acts_mix_bus(MixBus::Preview, 0), Some(acts_input_preview()));
+        assert_eq!(
+            encode(&acts_mix_bus(MixBus::Program, 1).unwrap()),
+            b"ACTS InputMix2\r\n"
+        );
+        assert_eq!(
+            encode(&acts_mix_bus(MixBus::Preview, 15).unwrap()),
+            b"ACTS InputPreviewMix16\r\n"
         );
     }
 }
