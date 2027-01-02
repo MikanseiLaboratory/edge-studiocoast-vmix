@@ -1,8 +1,8 @@
 [package]
-name = "edge_studiocoast_vmix"
+name = "edge-studiocoast-vmix"
 version = "0.2.0"
 edition = "2021"
-license = "Apache-2.0"
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/MikanseiLaboratory/edge-studiocoast-vmix"
 description = "Studio Coast vMix TCP protocol for embedded (edge-nal / Embassy style stacks)"
 keywords = ["vmix", "embedded", "no_std"]
